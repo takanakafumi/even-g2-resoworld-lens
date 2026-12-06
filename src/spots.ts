@@ -116,6 +116,15 @@ export function strataLabel(spot: Spot): string {
   return isFullHouse(spot) ? `${withLayers} ― フルハウス` : withLayers
 }
 
+/**
+ * グラスのリスト表示用のラベル（名前＋素性の短縮形）。
+ * リスト項目は最大 63 バイト（公式仕様）。全角は 3 バイト換算でも
+ * 現在の最長ラベルは 46 バイトに収まる。
+ */
+export function listLabel(spot: Spot): string {
+  return `${spot.name}（${spot.era}×${spot.devotion}）`
+}
+
 /** グラス表示用の素性表記（短く） */
 function glassesStrata(spot: Spot): string {
   const base = `時代層${spot.era} × 祈り層${spot.devotion}`
@@ -150,7 +159,7 @@ export function glassesText(spot: Spot, index: number, total: number): string {
     ...wrapJa(spot.essence, 14, 2),
     '― 携える一問 ―',
     ...wrapJa(questionFor(spot), 14, 3),
-    `タップ:次へ · v${APP_VERSION} ${BUILD_STAMP}`,
+    `タップ:次へ · 2タップ:一覧へ · v${APP_VERSION} ${BUILD_STAMP}`,
   ]
   return lines.join('\n')
 }

@@ -42,6 +42,38 @@ body {
   display: inline-block;
 }
 
+/* DOM list view (mirrors the glasses list page). */
+.spot-list {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.spot-list button {
+  width: 100%;
+  text-align: left;
+  padding: 10px 14px;
+  font-size: 1rem;
+  background: var(--panel);
+  color: var(--hud-green);
+  border: 1px solid var(--hud-dim);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.spot-list button:hover {
+  border-color: var(--hud-green);
+}
+
+.list-version {
+  color: #9db8a6;
+  font-size: 0.85rem;
+  margin-top: 14px;
+}
+
 /* The DOM card mirrors the 576x288 glasses canvas (2:1). */
 .card {
   margin-top: 20px;

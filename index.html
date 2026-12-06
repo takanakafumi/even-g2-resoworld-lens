@@ -9,30 +9,39 @@
     <main id="app">
       <header class="app-header">
         <h1>ResoWorld 現場レンズ</h1>
-        <p id="spot-count" class="subtitle">Even Realities G2 — スポットカード</p>
+        <p id="spot-count" class="subtitle">Even Realities G2 — スポット一覧</p>
         <p id="bridge-status" class="status">グラス接続を確認中…</p>
       </header>
 
-      <section id="card" class="card" aria-live="polite">
-        <div class="card-top">
-          <span id="card-name" class="card-name"></span>
-          <span id="card-index" class="card-index"></span>
-        </div>
-        <p id="card-strata" class="card-strata"></p>
-        <p id="card-points" class="card-points"></p>
-        <div class="card-question">
-          <span class="question-label">携える一問</span>
-          <p id="card-question"></p>
-        </div>
+      <section id="list-view">
+        <ul id="spot-list" class="spot-list"></ul>
+        <p id="list-version" class="list-version"></p>
       </section>
 
-      <nav class="controls">
-        <button id="prev-btn" type="button">← 前へ</button>
-        <button id="next-btn" type="button">次へ →</button>
-      </nav>
+      <div id="card-view" hidden>
+        <section id="card" class="card" aria-live="polite">
+          <div class="card-top">
+            <span id="card-name" class="card-name"></span>
+            <span id="card-index" class="card-index"></span>
+          </div>
+          <p id="card-strata" class="card-strata"></p>
+          <p id="card-points" class="card-points"></p>
+          <div class="card-question">
+            <span class="question-label">携える一問</span>
+            <p id="card-question"></p>
+          </div>
+        </section>
+
+        <nav class="controls">
+          <button id="prev-btn" type="button">← 前へ</button>
+          <button id="back-btn" type="button">一覧へ戻る</button>
+          <button id="next-btn" type="button">次へ →</button>
+        </nav>
+      </div>
       <p class="hint">
-        グラス上：タップ＝次のカード / スワイプ＝前後移動 / ダブルタップ＝終了確認<br />
-        ブラウザ：クリック・ボタン・矢印キー（← →）でも切り替えできます
+        グラス上：一覧でタップ＝選択（20件ごとにページ送り）/ カードでタップ＝次のカード /
+        スワイプ＝前後移動 / カードでダブルタップ＝一覧へ戻る / 一覧でダブルタップ＝終了確認<br />
+        ブラウザ：一覧の名前をクリックでカード表示、矢印キー（← →）・Esc でも操作できます
       </p>
     </main>
     <script type="module" src="/src/main.ts"></script>

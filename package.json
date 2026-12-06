@@ -18,5 +18,5 @@
     "sim": "node node_modules/@evenrealities/evenhub-simulator/bin/index.js http://localhost:5173"
   },
   "type": "module",
-  "version": "1.0.1"
+  "version": "1.1.0"
 }
