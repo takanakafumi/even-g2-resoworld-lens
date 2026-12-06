@@ -11,6 +11,7 @@
  * 表示順: フルハウス（5×5）を先頭に、以後は祈り層の降順 → 時代層の降順。
  */
 import spotsData from './data/spots.json'
+import { APP_VERSION, BUILD_STAMP } from './version'
 
 export type DevotionLayer = 'P1' | 'P2' | 'P3' | 'P4' | 'P5'
 
@@ -149,7 +150,7 @@ export function glassesText(spot: Spot, index: number, total: number): string {
     ...wrapJa(spot.essence, 14, 2),
     '― 携える一問 ―',
     ...wrapJa(questionFor(spot), 14, 3),
-    'タップ:次へ / ダブルタップ:終了',
+    `タップ:次へ · v${APP_VERSION} ${BUILD_STAMP}`,
   ]
   return lines.join('\n')
 }

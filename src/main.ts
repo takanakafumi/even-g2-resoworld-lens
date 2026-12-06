@@ -8,6 +8,7 @@ import {
   type EvenAppBridge,
 } from '@evenrealities/even_hub_sdk'
 import { SPOTS, glassesText, questionFor, strataLabel } from './spots'
+import { VERSION_LABEL } from './version'
 import './style.css'
 
 // ---------------------------------------------------------------------------
@@ -41,7 +42,7 @@ const els = {
 
 function renderDom(): void {
   const spot = SPOTS[currentIndex]
-  els.subtitle.textContent = `Even Realities G2 — スポットカード ${SPOTS.length} 枚`
+  els.subtitle.textContent = `Even Realities G2 — スポットカード ${SPOTS.length} 枚 · ${VERSION_LABEL}`
   els.name.textContent = spot.name
   els.index.textContent = `${currentIndex + 1} / ${SPOTS.length}`
   els.strata.textContent = strataLabel(spot)
