@@ -1,1 +1,17 @@
-{"edition":"202601","entrypoint":"index.html","min_sdk_version":"0.0.12","name":"ResoWorld 現場レンズ","package_id":"jp.resoworld.fieldlens","permissions":[],"supported_languages":["ja"],"version":"1.1.0"}
+{
+  "edition": "202601",
+  "entrypoint": "index.html",
+  "min_sdk_version": "0.0.12",
+  "name": "ResoWorld 現場レンズ",
+  "package_id": "jp.resoworld.fieldlens",
+  "permissions": [
+    {
+      "name": "location",
+      "desc": "現在地から近い順にスポットを並び替えるため、スマホの位置情報を使います。"
+    }
+  ],
+  "supported_languages": [
+    "ja"
+  ],
+  "version": "1.2.0"
+}

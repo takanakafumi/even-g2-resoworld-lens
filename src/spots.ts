@@ -30,7 +30,20 @@ export interface Spot {
   essence: string
   /** 固有の「携える一問」。null ならマトリクス位置から生成する */
   question: string | null
+  /** 緯度（距離ソート用、約 100 m 精度でよい）。不明なら null */
+  lat: number | null
+  /** 経度（距離ソート用）。不明なら null */
+  lng: number | null
 }
+
+/** 現在地（緯度・経度） */
+export interface GeoPoint {
+  lat: number
+  lng: number
+}
+
+/** 並び替えモード: 近い順（現在地からの距離）/ 厚みの順（従来順） */
+export type SortMode = 'distance' | 'thickness'
 
 // ---------------------------------------------------------------------------
 // 読み込みと並び替え
@@ -63,12 +76,57 @@ function loadSpots(): Spot[] {
         `[spots] ${spot.id}: devotion (${spot.devotion}) != devotionLayers の数 (${spot.devotionLayers.length})`,
       )
     }
+    if (typeof spot.lat !== 'number' || typeof spot.lng !== 'number') {
+      spot.lat = null
+      spot.lng = null
+    }
   }
   return sortSpots(raw)
 }
 
 /** 表示順に整列済みの全スポット */
 export const SPOTS: Spot[] = loadSpots()
+
+// ---------------------------------------------------------------------------
+// 距離と並び替え（近い順）
+// ---------------------------------------------------------------------------
+
+const EARTH_RADIUS_KM = 6371
+
+/** 現在地からスポットまでの直線距離 (km)。座標がなければ null */
+export function distanceKm(from: GeoPoint | null, spot: Spot): number | null {
+  if (!from || spot.lat === null || spot.lng === null) return null
+  const toRad = (deg: number) => (deg * Math.PI) / 180
+  const dLat = toRad(spot.lat - from.lat)
+  const dLng = toRad(spot.lng - from.lng)
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(from.lat)) * Math.cos(toRad(spot.lat)) * Math.sin(dLng / 2) ** 2
+  return 2 * EARTH_RADIUS_KM * Math.asin(Math.sqrt(a))
+}
+
+/**
+ * モードに応じた表示順を返す。
+ * - thickness: SPOTS の順（フルハウス → 祈り層降順 → 時代層降順）
+ * - distance: 距離の昇順。座標のないスポットは最後尾（厚みの順を維持）。
+ *   現在地がなければ厚みの順にフォールバックする。
+ */
+export function orderSpots(mode: SortMode, from: GeoPoint | null): Spot[] {
+  if (mode !== 'distance' || !from) return SPOTS
+  return SPOTS.map((spot) => ({ spot, d: distanceKm(from, spot) })).sort((a, b) => {
+    if (a.d === null && b.d === null) return 0
+    if (a.d === null) return 1
+    if (b.d === null) return -1
+    return a.d - b.d
+  }).map(({ spot }) => spot)
+}
+
+/** 距離の表示形: 1 km 未満は m、10 km 未満は小数 1 桁、それ以上は整数 */
+export function formatDistance(km: number): string {
+  if (km < 1) return `約${Math.round((km * 1000) / 10) * 10}m`
+  if (km < 10) return `約${km.toFixed(1)}km`
+  return `約${Math.round(km)}km`
+}
 
 // ---------------------------------------------------------------------------
 // 「携える一問」の生成
@@ -116,13 +174,38 @@ export function strataLabel(spot: Spot): string {
   return isFullHouse(spot) ? `${withLayers} ― フルハウス` : withLayers
 }
 
+const textEncoder = new TextEncoder()
+
+/** リスト項目名の上限（公式仕様: 63 バイト、UTF-8） */
+export const LIST_LABEL_MAX_BYTES = 63
+
+/** ラベルをバイト上限に収める（文字単位で切り詰め、サロゲートペアは壊さない） */
+export function fitLabel(label: string, maxBytes: number = LIST_LABEL_MAX_BYTES): string {
+  if (textEncoder.encode(label).length <= maxBytes) return label
+  let out = ''
+  let bytes = 0
+  for (const ch of label) {
+    const b = textEncoder.encode(ch).length
+    if (bytes + b > maxBytes) break
+    out += ch
+    bytes += b
+  }
+  return out
+}
+
 /**
  * グラスのリスト表示用のラベル（名前＋素性の短縮形）。
  * リスト項目は最大 63 バイト（公式仕様）。全角は 3 バイト換算でも
  * 現在の最長ラベルは 46 バイトに収まる。
  */
 export function listLabel(spot: Spot): string {
-  return `${spot.name}（${spot.era}×${spot.devotion}）`
+  return fitLabel(`${spot.name}（${spot.era}×${spot.devotion}）`)
+}
+
+/** 近い順モードのリストラベル（名前＋距離）。距離が取れない場合は「距離不明」 */
+export function distanceListLabel(spot: Spot, from: GeoPoint | null): string {
+  const d = distanceKm(from, spot)
+  return fitLabel(d === null ? `${spot.name} · 距離不明` : `${spot.name} · ${formatDistance(d)}`)
 }
 
 /** グラス表示用の素性表記（短く） */
@@ -150,11 +233,24 @@ function wrapJa(text: string, perLine: number, maxLines: number): string[] {
   return lines
 }
 
-/** グラス表示用のカード全文（576×288 にスクロールなしで収まる行数に抑える） */
-export function glassesText(spot: Spot, index: number, total: number): string {
+/**
+ * グラス表示用のカード全文（576×288 にスクロールなしで収まる行数に抑える）。
+ * 近い順モードでは distKm に現在地からの距離を渡すと、素性行の末尾に
+ * 距離を足す（行数は増やさない）。
+ */
+export function glassesText(
+  spot: Spot,
+  index: number,
+  total: number,
+  distKm?: number | null,
+): string {
+  const strata =
+    distKm !== undefined && distKm !== null
+      ? `${glassesStrata(spot)} · ${formatDistance(distKm)}`
+      : glassesStrata(spot)
   const lines = [
     `${spot.name}（${index + 1}/${total}）`,
-    glassesStrata(spot),
+    strata,
     '― 要点 ―',
     ...wrapJa(spot.essence, 14, 2),
     '― 携える一問 ―',

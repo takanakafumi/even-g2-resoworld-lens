@@ -8,10 +8,25 @@ import {
   RebuildPageContainer,
   OsEventTypeList,
   StartUpPageCreateResult,
+  AppLocationAccuracy,
   type EvenAppBridge,
   type List_ItemEvent,
 } from '@evenrealities/even_hub_sdk'
-import { SPOTS, glassesText, listLabel, questionFor, strataLabel } from './spots'
+import {
+  SPOTS,
+  distanceKm,
+  distanceListLabel,
+  fitLabel,
+  formatDistance,
+  glassesText,
+  listLabel,
+  orderSpots,
+  questionFor,
+  strataLabel,
+  type GeoPoint,
+  type SortMode,
+  type Spot,
+} from './spots'
 import { VERSION_LABEL } from './version'
 import './style.css'
 
@@ -27,19 +42,64 @@ const BRIDGE_TIMEOUT_MS = 2500
 
 /**
  * リストの上限は公式仕様で 20 項目/ページ（項目名は最大 63 バイト）。
- * 29 スポットは 1 ページに収まらないため、19 件＋ページ送り項目 1 件の
- * 2 ページに分割する（並び順はそのまま維持）。
+ * 1 ページ目は先頭に並び替えトグルを置くため、トグル＋18 件＋ページ送り
+ * 項目で 20 件に収め、残りを 2 ページ目に送る（並び順はそのまま維持）。
  */
-const LIST_PAGE_SIZE = 19
-const LIST_PAGE_COUNT = Math.ceil(SPOTS.length / LIST_PAGE_SIZE)
+const LIST_MAX_ITEMS = 20
 
 type View = 'list' | 'card'
 
 let view: View = 'list'
 let listPage = 0
+/** 起動ページの作成が済んだか（作成前の rebuildPageContainer を防ぐ） */
+let glassesReady = false
+/** orderedSpots 内の位置（カード表示・前後移動はこの順序に従う） */
 let currentIndex = 0
 let bridge: EvenAppBridge | null = null
 let lastNavAt = 0
+
+// ---------------------------------------------------------------------------
+// 並び替え（近い順 / 厚みの順）と現在地
+// ---------------------------------------------------------------------------
+
+let sortMode: SortMode = 'thickness'
+/** ユーザーがトグルで明示的にモードを選んだら、起動時の自動判定で上書きしない */
+let modeTouched = false
+let userLocation: GeoPoint | null = null
+/** 現在のモードで並び替えた表示順 */
+let orderedSpots: Spot[] = SPOTS
+/** buildPages() の結果（ページごとの項目） */
+let pages: ListEntry[][] = []
+
+/** 現在表示中のスポット（カード用） */
+function currentSpot(): Spot {
+  return orderedSpots[currentIndex]
+}
+
+/** スポットまでの距離 (km)。近い順モード以外・座標なし・現在地なしは null */
+function currentDistance(spot: Spot): number | null {
+  return sortMode === 'distance' ? distanceKm(userLocation, spot) : null
+}
+
+/**
+ * 表示順とページ構成を再計算する。カード表示中に順序が変わった場合は、
+ * 同じスポットを表示し続けるよう currentIndex を追随させる。
+ */
+function refreshOrder(): void {
+  const currentId = orderedSpots[currentIndex]?.id
+  orderedSpots = orderSpots(sortMode, userLocation)
+  if (currentId) {
+    const idx = orderedSpots.findIndex((s) => s.id === currentId)
+    if (idx >= 0) currentIndex = idx
+  }
+  pages = buildPages()
+  if (listPage >= pages.length) listPage = pages.length - 1
+}
+
+/** 並び替えトグルのラベル（タップで切り替わる先のモードを示す） */
+function toggleLabel(): string {
+  return fitLabel(sortMode === 'distance' ? '並び替え：厚みの順 ⇄' : '並び替え：近い順 ⇄')
+}
 
 // ---------------------------------------------------------------------------
 // リストのページ構成
@@ -47,27 +107,61 @@ let lastNavAt = 0
 
 interface ListEntry {
   label: string
-  /** スポットのインデックス。ページ送り項目なら null */
+  kind: 'toggle' | 'spot' | 'pager'
+  /** orderedSpots 内の位置。スポット項目以外は null */
   spotIndex: number | null
-  /** ページ送り先（0 始まり）。スポット項目なら null */
+  /** ページ送り先（0 始まり）。スポット項目・トグルなら null */
   goToPage: number | null
 }
 
-function listEntries(page: number): ListEntry[] {
-  const start = page * LIST_PAGE_SIZE
-  const entries: ListEntry[] = SPOTS.slice(start, start + LIST_PAGE_SIZE).map(
-    (spot, i) => ({ label: listLabel(spot), spotIndex: start + i, goToPage: null }),
-  )
-  if (page < LIST_PAGE_COUNT - 1) {
-    entries.push({
-      label: `次のページへ ▶（${start + LIST_PAGE_SIZE + 1}〜${SPOTS.length}件目）`,
-      spotIndex: null,
-      goToPage: page + 1,
-    })
-  } else if (page > 0) {
-    entries.push({ label: '◀ 前のページへ', spotIndex: null, goToPage: page - 1 })
+function spotLabel(spot: Spot): string {
+  return sortMode === 'distance' ? distanceListLabel(spot, userLocation) : listLabel(spot)
+}
+
+function buildPages(): ListEntry[][] {
+  const result: ListEntry[][] = []
+  let pos = 0
+  let page = 0
+  while (pos < orderedSpots.length) {
+    const entries: ListEntry[] = []
+    if (page === 0) {
+      entries.push({ label: toggleLabel(), kind: 'toggle', spotIndex: null, goToPage: null })
+    }
+    const room = LIST_MAX_ITEMS - entries.length
+    const remaining = orderedSpots.length - pos
+    // ページ送り項目の 1 枠を確保する（全件収まる場合だけ確保しない）
+    const take =
+      page === 0
+        ? remaining <= room
+          ? remaining
+          : room - 1
+        : Math.min(remaining, room - 1)
+    for (let i = 0; i < take; i++) {
+      const spot = orderedSpots[pos + i]
+      entries.push({ label: spotLabel(spot), kind: 'spot', spotIndex: pos + i, goToPage: null })
+    }
+    pos += take
+    if (pos < orderedSpots.length) {
+      entries.push({
+        label: fitLabel(`次のページへ ▶（${pos + 1}〜${orderedSpots.length}件目）`),
+        kind: 'pager',
+        spotIndex: null,
+        goToPage: page + 1,
+      })
+    } else if (page > 0) {
+      entries.push({ label: '◀ 前のページへ', kind: 'pager', spotIndex: null, goToPage: page - 1 })
+    }
+    result.push(entries)
+    page++
   }
-  return entries
+  if (result.length === 0) {
+    result.push([{ label: toggleLabel(), kind: 'toggle', spotIndex: null, goToPage: null }])
+  }
+  return result
+}
+
+function listEntries(page: number): ListEntry[] {
+  return pages[page] ?? pages[0]
 }
 
 // ---------------------------------------------------------------------------
@@ -78,6 +172,7 @@ const els = {
   status: document.getElementById('bridge-status')!,
   subtitle: document.getElementById('spot-count')!,
   listView: document.getElementById('list-view')!,
+  sortToggle: document.getElementById('sort-toggle')!,
   listItems: document.getElementById('spot-list')!,
   listVersion: document.getElementById('list-version')!,
   cardView: document.getElementById('card-view')!,
@@ -93,12 +188,18 @@ const els = {
 }
 
 function renderDomList(): void {
+  els.sortToggle.textContent =
+    sortMode === 'distance'
+      ? '並び替え：近い順（タップで厚みの順）'
+      : userLocation
+        ? '並び替え：厚みの順（タップで近い順）'
+        : '並び替え：厚みの順（タップで近い順・位置情報を取得）'
   els.listItems.replaceChildren(
-    ...SPOTS.map((spot, i) => {
+    ...orderedSpots.map((spot, i) => {
       const li = document.createElement('li')
       const btn = document.createElement('button')
       btn.type = 'button'
-      btn.textContent = listLabel(spot)
+      btn.textContent = spotLabel(spot)
       btn.addEventListener('click', () => openCard(i))
       li.appendChild(btn)
       return li
@@ -108,10 +209,12 @@ function renderDomList(): void {
 }
 
 function renderDomCard(): void {
-  const spot = SPOTS[currentIndex]
+  const spot = currentSpot()
+  const d = currentDistance(spot)
   els.name.textContent = spot.name
-  els.index.textContent = `${currentIndex + 1} / ${SPOTS.length}`
-  els.strata.textContent = strataLabel(spot)
+  els.index.textContent = `${currentIndex + 1} / ${orderedSpots.length}`
+  els.strata.textContent =
+    d !== null ? `${strataLabel(spot)} · 現在地から${formatDistance(d)}` : strataLabel(spot)
   els.points.textContent = `要点：${spot.essence}`
   els.question.textContent = questionFor(spot)
 }
@@ -154,7 +257,7 @@ function buildListContainer(page: number): ListContainerProperty {
 }
 
 function buildTextContainer(): TextContainerProperty {
-  const spot = SPOTS[currentIndex]
+  const spot = currentSpot()
   return new TextContainerProperty({
     xPosition: 0,
     yPosition: 0,
@@ -165,7 +268,7 @@ function buildTextContainer(): TextContainerProperty {
     paddingLength: 8,
     containerID: TEXT_CONTAINER_ID,
     containerName: TEXT_CONTAINER_NAME,
-    content: glassesText(spot, currentIndex, SPOTS.length),
+    content: glassesText(spot, currentIndex, orderedSpots.length, currentDistance(spot)),
     isEventCapture: 1, // this container receives tap/swipe input
   })
 }
@@ -193,12 +296,12 @@ async function rebuildToCard(): Promise<void> {
 /** カード表示中の内容更新（ページ再構築なし） */
 async function upgradeCardText(): Promise<void> {
   if (!bridge || view !== 'card') return
-  const spot = SPOTS[currentIndex]
+  const spot = currentSpot()
   await bridge.textContainerUpgrade(
     new TextContainerUpgrade({
       containerID: TEXT_CONTAINER_ID,
       containerName: TEXT_CONTAINER_NAME,
-      content: glassesText(spot, currentIndex, SPOTS.length),
+      content: glassesText(spot, currentIndex, orderedSpots.length, currentDistance(spot)),
     }),
   )
 }
@@ -217,7 +320,10 @@ function openCard(index: number): void {
 function backToList(): void {
   view = 'list'
   // 一覧に戻るときは、開いていたカードを含むページを表示する
-  listPage = Math.floor(currentIndex / LIST_PAGE_SIZE)
+  const pageIdx = pages.findIndex((entries) =>
+    entries.some((e) => e.kind === 'spot' && e.spotIndex === currentIndex),
+  )
+  if (pageIdx >= 0) listPage = pageIdx
   syncDom()
   void rebuildToList()
 }
@@ -232,7 +338,7 @@ function navigate(delta: number): void {
   const now = Date.now()
   if (now - lastNavAt < 300) return
   lastNavAt = now
-  const total = SPOTS.length
+  const total = orderedSpots.length
   currentIndex = (currentIndex + delta + total) % total
   if (view === 'card') {
     renderDomCard()
@@ -252,6 +358,7 @@ els.next.addEventListener('click', next)
 els.prev.addEventListener('click', prev)
 els.card.addEventListener('click', next)
 els.back.addEventListener('click', backToList)
+els.sortToggle.addEventListener('click', () => toggleSortMode())
 window.addEventListener('keydown', (e) => {
   if (view === 'card') {
     if (e.key === 'ArrowRight') next()
@@ -284,6 +391,100 @@ function cancelPendingClick(): void {
     clearTimeout(pendingClickTimer)
     pendingClickTimer = null
   }
+}
+
+// ---------------------------------------------------------------------------
+// 並び替えの切替と現在地の取得
+// ---------------------------------------------------------------------------
+
+/** モードを切り替えて一覧を 1 ページ目から描き直す */
+function setSortMode(mode: SortMode): void {
+  sortMode = mode
+  listPage = 0
+  refreshOrder()
+  renderDomList()
+  syncDom()
+  if (view === 'list') void rebuildToList()
+  else if (view === 'card') {
+    renderDomCard()
+    void upgradeCardText()
+  }
+}
+
+/** 並び替えトグルの選択（グラスの一覧先頭項目 / DOM ボタン共通） */
+function toggleSortMode(): void {
+  modeTouched = true
+  if (sortMode === 'distance') {
+    setSortMode('thickness')
+  } else if (userLocation) {
+    setSortMode('distance')
+  } else {
+    // 現在地がまだない場合は取得を試み、取れたら近い順に切り替える
+    void acquireLocation().then((loc) => {
+      if (loc) setSortMode('distance')
+    })
+  }
+}
+
+/**
+ * 現在地が取れたときの反映。ユーザーが手動でモードを選んでいなければ
+ * 近い順をデフォルトにする。
+ */
+function applyLocation(loc: GeoPoint): void {
+  userLocation = loc
+  if (!modeTouched) sortMode = 'distance'
+  refreshOrder()
+  renderDomList()
+  syncDom()
+  if (!glassesReady) return
+  if (view === 'list' && bridge) void rebuildToList()
+  else if (view === 'card') {
+    renderDomCard()
+    void upgradeCardText()
+  }
+}
+
+/**
+ * ブリッジ経由でスマホの現在地を 1 回だけ取得する。
+ * 宿主が結果を返さない・座標が無効な場合は null（SDK 側の仕様）。
+ * こちらのタイムアウトでも打ち切り、起動を長くブロックしない。
+ */
+async function fetchBridgeLocation(b: EvenAppBridge): Promise<GeoPoint | null> {
+  try {
+    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000))
+    const loc = await Promise.race([
+      b.getAppLocation({ accuracy: AppLocationAccuracy.Medium, timeoutMs: 5000 }),
+      timeout,
+    ])
+    if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
+      return { lat: loc.latitude, lng: loc.longitude }
+    }
+  } catch {
+    // 位置情報が使えない環境では厚みの順のまま続行する
+  }
+  return null
+}
+
+/** ブラウザ（DOM フォールバック）側の Geolocation を 1 回だけ取得する */
+function fetchBrowserLocation(): Promise<GeoPoint | null> {
+  return new Promise((resolve) => {
+    if (!('geolocation' in navigator)) {
+      resolve(null)
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      () => resolve(null),
+      { timeout: 8000, maximumAge: 600000 },
+    )
+  })
+}
+
+/** ブリッジ優先、なければブラウザ Geolocation で現在地を取得する */
+async function acquireLocation(): Promise<GeoPoint | null> {
+  const loc = bridge ? await fetchBridgeLocation(bridge) : await fetchBrowserLocation()
+  if (loc) applyLocation(loc)
+  return loc
 }
 
 // ---------------------------------------------------------------------------
@@ -327,7 +528,9 @@ function handleListEvent(event: List_ItemEvent): void {
   if (idx === undefined || idx < 0 || idx >= entries.length) return
   const entry = entries[idx]
   scheduleClick(() => {
-    if (entry.spotIndex !== null) {
+    if (entry.kind === 'toggle') {
+      toggleSortMode()
+    } else if (entry.spotIndex !== null) {
       openCard(entry.spotIndex)
     } else if (entry.goToPage !== null) {
       listPage = entry.goToPage
@@ -366,7 +569,20 @@ async function initGlasses(): Promise<void> {
   if (!bridge) {
     els.status.textContent =
       'ブラウザプレビュー中（Even ブリッジ未検出 — グラス表示は実機/シミュレータで有効）'
+    // DOM フォールバックではブラウザの Geolocation で近い順を試みる
+    void acquireLocation()
     return
+  }
+
+  // 起動ページを作る前に現在地を 1 回だけ取得し、取れれば近い順で始める。
+  // 取得はタイムアウトで打ち切るため、起動が長くブロックされることはない。
+  const loc = await fetchBridgeLocation(bridge)
+  if (loc) {
+    userLocation = loc
+    if (!modeTouched) sortMode = 'distance'
+    refreshOrder()
+    renderDomList()
+    syncDom()
   }
 
   // 起動ページはスポット一覧（ルートページ）。createStartUpPageContainer は
@@ -382,9 +598,11 @@ async function initGlasses(): Promise<void> {
     bridge = null
     return
   }
+  glassesReady = true
 
-  els.status.textContent =
-    'グラス接続済み — 一覧でタップして選択 / カードでダブルタップすると一覧へ戻ります'
+  els.status.textContent = userLocation
+    ? 'グラス接続済み — 現在地から近い順で表示中（一覧先頭で並び替え可能）'
+    : 'グラス接続済み — 一覧でタップして選択 / カードでダブルタップすると一覧へ戻ります'
 
   bridge.onEvenHubEvent((event) => {
     if (event.listEvent) {
@@ -401,6 +619,7 @@ async function initGlasses(): Promise<void> {
 // Boot
 // ---------------------------------------------------------------------------
 
+refreshOrder()
 renderDomList()
 syncDom()
 void initGlasses()
