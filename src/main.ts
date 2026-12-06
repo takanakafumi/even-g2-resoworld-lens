@@ -7,7 +7,7 @@ import {
   StartUpPageCreateResult,
   type EvenAppBridge,
 } from '@evenrealities/even_hub_sdk'
-import { SPOT_CARDS, glassesText } from './cards'
+import { SPOTS, glassesText, questionFor, strataLabel } from './spots'
 import './style.css'
 
 // ---------------------------------------------------------------------------
@@ -28,6 +28,7 @@ let lastNavAt = 0
 
 const els = {
   status: document.getElementById('bridge-status')!,
+  subtitle: document.getElementById('spot-count')!,
   name: document.getElementById('card-name')!,
   index: document.getElementById('card-index')!,
   strata: document.getElementById('card-strata')!,
@@ -39,12 +40,13 @@ const els = {
 }
 
 function renderDom(): void {
-  const card = SPOT_CARDS[currentIndex]
-  els.name.textContent = card.name
-  els.index.textContent = `${currentIndex + 1} / ${SPOT_CARDS.length}`
-  els.strata.textContent = card.strata
-  els.points.textContent = `要点：${card.points}`
-  els.question.textContent = card.question
+  const spot = SPOTS[currentIndex]
+  els.subtitle.textContent = `Even Realities G2 — スポットカード ${SPOTS.length} 枚`
+  els.name.textContent = spot.name
+  els.index.textContent = `${currentIndex + 1} / ${SPOTS.length}`
+  els.strata.textContent = strataLabel(spot)
+  els.points.textContent = `要点：${spot.essence}`
+  els.question.textContent = questionFor(spot)
 }
 
 // ---------------------------------------------------------------------------
@@ -53,12 +55,12 @@ function renderDom(): void {
 
 async function renderGlasses(): Promise<void> {
   if (!bridge) return
-  const card = SPOT_CARDS[currentIndex]
+  const spot = SPOTS[currentIndex]
   await bridge.textContainerUpgrade(
     new TextContainerUpgrade({
       containerID: CONTAINER_ID,
       containerName: CONTAINER_NAME,
-      content: glassesText(card, currentIndex, SPOT_CARDS.length),
+      content: glassesText(spot, currentIndex, SPOTS.length),
     }),
   )
 }
@@ -78,7 +80,7 @@ function navigate(delta: number): void {
   const now = Date.now()
   if (now - lastNavAt < 300) return
   lastNavAt = now
-  const total = SPOT_CARDS.length
+  const total = SPOTS.length
   currentIndex = (currentIndex + delta + total) % total
   renderAll()
 }
@@ -149,7 +151,7 @@ async function initGlasses(): Promise<void> {
     return
   }
 
-  const first = SPOT_CARDS[0]
+  const first = SPOTS[0]
   const mainText = new TextContainerProperty({
     xPosition: 0,
     yPosition: 0,
@@ -160,7 +162,7 @@ async function initGlasses(): Promise<void> {
     paddingLength: 8,
     containerID: CONTAINER_ID,
     containerName: CONTAINER_NAME,
-    content: glassesText(first, 0, SPOT_CARDS.length),
+    content: glassesText(first, 0, SPOTS.length),
     isEventCapture: 1, // this container receives tap/swipe input
   })
 
