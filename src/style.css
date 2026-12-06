@@ -88,6 +88,26 @@ body {
   border-color: var(--hud-green);
 }
 
+/* 未訪問の NEXT 候補は破線枠＋「候補」バッジで訪問済みと区別する */
+.spot-list button.unvisited {
+  border-style: dashed;
+  color: #e8f5ec;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.spot-list .badge {
+  flex: none;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--bg);
+  background: var(--hud-green);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
 .list-version {
   color: #9db8a6;
   font-size: 0.85rem;

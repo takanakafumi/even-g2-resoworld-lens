@@ -187,6 +187,16 @@ const els = {
   back: document.getElementById('back-btn')!,
 }
 
+/** DOM 一覧用のラベル。未訪問は「候補」バッジで示すため、本文には入れない */
+function domListLabel(spot: Spot): string {
+  if (spot.visited) return spotLabel(spot)
+  if (sortMode === 'distance') {
+    const d = distanceKm(userLocation, spot)
+    return d !== null ? `${spot.name} · ${formatDistance(d)}` : spot.name
+  }
+  return spot.name
+}
+
 function renderDomList(): void {
   els.sortToggle.textContent =
     sortMode === 'distance'
@@ -199,7 +209,17 @@ function renderDomList(): void {
       const li = document.createElement('li')
       const btn = document.createElement('button')
       btn.type = 'button'
-      btn.textContent = spotLabel(spot)
+      if (spot.visited) {
+        btn.textContent = domListLabel(spot)
+      } else {
+        btn.classList.add('unvisited')
+        const label = document.createElement('span')
+        label.textContent = domListLabel(spot)
+        const badge = document.createElement('span')
+        badge.className = 'badge'
+        badge.textContent = '候補'
+        btn.append(label, badge)
+      }
       btn.addEventListener('click', () => openCard(i))
       li.appendChild(btn)
       return li

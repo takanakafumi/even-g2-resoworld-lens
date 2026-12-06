@@ -5,7 +5,7 @@
 declare const __BUILD_TIME__: string
 declare const __BUILD_STAMP__: string
 
-export const APP_VERSION = '1.2.0'
+export const APP_VERSION = '1.3.0'
 /** 例: 2026-12-06 16:45 JST */
 export const BUILD_TIME: string = __BUILD_TIME__
 /** HUD 用の短い刻印。例: 12/6 16:45 */

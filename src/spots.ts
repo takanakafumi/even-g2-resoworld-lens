@@ -9,6 +9,11 @@
  * なければマトリクス上の位置（時代層×祈り層）からテンプレートで生成する。
  *
  * 表示順: フルハウス（5×5）を先頭に、以後は祈り層の降順 → 時代層の降順。
+ *
+ * 未訪問の NEXT 候補（visited: false）も混ざる。未訪問は記録がないので
+ * 時代層・祈り層を持たない（era / devotion は null、devotionLayers は []）。
+ * 厚みの順では訪問済みの後ろに JSON の記載順で並び、近い順では距離どおりに
+ * 訪問済みと混ざって並ぶ。ラベルとカードでは「候補」「未訪問 · NEXT候補」と示す。
  */
 import spotsData from './data/spots.json'
 import { APP_VERSION, BUILD_STAMP } from './version'
@@ -20,11 +25,13 @@ export interface Spot {
   id: string
   /** スポット名 */
   name: string
-  /** 時代層の数（0–5） */
-  era: number
-  /** 祈り層の数（0–5）= devotionLayers の要素数 */
-  devotion: number
-  /** 点灯している祈り層（P1–P5 の部分集合） */
+  /** 訪問済みかどうか。false は未訪問の NEXT 候補 */
+  visited: boolean
+  /** 時代層の数（0–5）。未訪問は記録がないため null */
+  era: number | null
+  /** 祈り層の数（0–5）= devotionLayers の要素数。未訪問は null */
+  devotion: number | null
+  /** 点灯している祈り層（P1–P5 の部分集合）。未訪問は [] */
   devotionLayers: DevotionLayer[]
   /** 要点（短い一行） */
   essence: string
@@ -53,16 +60,25 @@ export function isFullHouse(spot: Spot): boolean {
   return spot.era === 5 && spot.devotion === 5
 }
 
-/** フルハウス先頭 → 祈り層降順 → 時代層降順（同点は JSON の記載順を維持） */
+/**
+ * 厚みの順: 訪問済みを先に（フルハウス先頭 → 祈り層降順 → 時代層降順）、
+ * 未訪問はその後ろに JSON の記載順で並べる。
+ */
 export function sortSpots(list: Spot[]): Spot[] {
   return list
     .map((spot, i) => ({ spot, i }))
     .sort((a, b) => {
+      if (a.spot.visited !== b.spot.visited) return a.spot.visited ? -1 : 1
+      if (!a.spot.visited) return a.i - b.i
       const fa = isFullHouse(a.spot) ? 0 : 1
       const fb = isFullHouse(b.spot) ? 0 : 1
       if (fa !== fb) return fa - fb
-      if (b.spot.devotion !== a.spot.devotion) return b.spot.devotion - a.spot.devotion
-      if (b.spot.era !== a.spot.era) return b.spot.era - a.spot.era
+      const devA = a.spot.devotion ?? 0
+      const devB = b.spot.devotion ?? 0
+      if (devB !== devA) return devB - devA
+      const eraA = a.spot.era ?? 0
+      const eraB = b.spot.era ?? 0
+      if (eraB !== eraA) return eraB - eraA
       return a.i - b.i
     })
     .map(({ spot }) => spot)
@@ -71,7 +87,8 @@ export function sortSpots(list: Spot[]): Spot[] {
 function loadSpots(): Spot[] {
   const raw = spotsData as Spot[]
   for (const spot of raw) {
-    if (spot.devotion !== spot.devotionLayers.length) {
+    if (typeof spot.visited !== 'boolean') spot.visited = true
+    if ((spot.devotion ?? 0) !== spot.devotionLayers.length) {
       console.warn(
         `[spots] ${spot.id}: devotion (${spot.devotion}) != devotionLayers の数 (${spot.devotionLayers.length})`,
       )
@@ -107,9 +124,11 @@ export function distanceKm(from: GeoPoint | null, spot: Spot): number | null {
 
 /**
  * モードに応じた表示順を返す。
- * - thickness: SPOTS の順（フルハウス → 祈り層降順 → 時代層降順）
- * - distance: 距離の昇順。座標のないスポットは最後尾（厚みの順を維持）。
- *   現在地がなければ厚みの順にフォールバックする。
+ * - thickness: SPOTS の順（訪問済み: フルハウス → 祈り層降順 → 時代層降順、
+ *   その後に未訪問を記載順）
+ * - distance: 距離の昇順（訪問済み・未訪問を混ぜて並べる）。座標のない
+ *   スポットは最後尾（厚みの順を維持）。現在地がなければ厚みの順に
+ *   フォールバックする。
  */
 export function orderSpots(mode: SortMode, from: GeoPoint | null): Spot[] {
   if (mode !== 'distance' || !from) return SPOTS
@@ -135,6 +154,10 @@ export function formatDistance(km: number): string {
 export function questionFor(spot: Spot): string {
   if (spot.question) return spot.question
   const { era, devotion, devotionLayers } = spot
+  if (era === null || devotion === null) {
+    // 未訪問はマトリクス上の位置がないため、テンプレートは使わない
+    return '未訪問のこの場所に、どんな時間と祈りが積もっているか？'
+  }
   if (devotion === 0 && era >= 3) {
     return 'これだけの時間が積もりながら、なぜ祈りは記録されていないのか？'
   }
@@ -168,6 +191,7 @@ export function layersLabel(spot: Spot): string {
 
 /** DOM 表示用の素性表記 */
 export function strataLabel(spot: Spot): string {
+  if (!spot.visited) return '未訪問 · NEXT候補'
   const base = `時代層 ${spot.era} × 祈り層 ${spot.devotion}`
   const layers = layersLabel(spot)
   const withLayers = layers ? `${base}（${layers}）` : base
@@ -197,19 +221,28 @@ export function fitLabel(label: string, maxBytes: number = LIST_LABEL_MAX_BYTES)
  * グラスのリスト表示用のラベル（名前＋素性の短縮形）。
  * リスト項目は最大 63 バイト（公式仕様）。全角は 3 バイト換算でも
  * 現在の最長ラベルは 46 バイトに収まる。
+ * 未訪問は素性がないため「名前 · 候補」とする。
  */
 export function listLabel(spot: Spot): string {
+  if (!spot.visited) return fitLabel(`${spot.name} · 候補`)
   return fitLabel(`${spot.name}（${spot.era}×${spot.devotion}）`)
 }
 
-/** 近い順モードのリストラベル（名前＋距離）。距離が取れない場合は「距離不明」 */
+/**
+ * 近い順モードのリストラベル（名前＋距離）。距離が取れない場合は「距離不明」。
+ * 未訪問は「候補」を優先して残し、距離を後ろに足す。
+ */
 export function distanceListLabel(spot: Spot, from: GeoPoint | null): string {
   const d = distanceKm(from, spot)
+  if (!spot.visited) {
+    return fitLabel(d === null ? `${spot.name} · 候補` : `${spot.name} · 候補 · ${formatDistance(d)}`)
+  }
   return fitLabel(d === null ? `${spot.name} · 距離不明` : `${spot.name} · ${formatDistance(d)}`)
 }
 
-/** グラス表示用の素性表記（短く） */
+/** グラス表示用の素性表記（短く）。未訪問は「未訪問 · NEXT候補」 */
 function glassesStrata(spot: Spot): string {
+  if (!spot.visited) return '未訪問 · NEXT候補'
   const base = `時代層${spot.era} × 祈り層${spot.devotion}`
   const layers = layersLabel(spot)
   return layers ? `${base}（${layers}）` : base
